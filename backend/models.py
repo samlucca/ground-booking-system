@@ -1,4 +1,4 @@
-from app import db
+from extension import db
 import uuid
 # ------------------ Ground ------------------
 class Ground(db.Model):
@@ -41,3 +41,7 @@ class Booking(db.Model):
     booking_date = db.Column(db.Date, nullable=False)
     start_time = db.Column(db.Time, nullable=False)
     end_time = db.Column(db.Time, nullable=False)
+
+    # ✅ ADD THESE LINES
+    ground = db.relationship('Ground')
+    sport = db.relationship('Sport')
