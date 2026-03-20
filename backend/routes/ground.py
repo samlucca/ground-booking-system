@@ -11,25 +11,28 @@ def create_ground():
 
     name = data.get('name')
     location = data.get('location')
-    sport_ids = data.get('sport_ids', [])
+    sports_data = data.get('sports', [])
 
     if not name:
         return jsonify({"error": "Ground name is required"}), 400
 
-    # ✅ Create ground
     ground = Ground(name=name, location=location)
     db.session.add(ground)
     db.session.commit()
 
-    # ✅ Link sports
-    for sport_id in sport_ids:
+    # ✅ FIXED LOOP (VERY IMPORTANT)
+    for item in sports_data:
+        sport_id = item.get('sport_id')
+        price = item.get('price')
+
         sport = Sport.query.get(sport_id)
-        if not sport:
-            continue  # skip invalid IDs
+        if not sport or not price:
+            continue
 
         mapping = GroundSport(
             ground_id=ground.id,
-            sport_id=sport_id
+            sport_id=sport_id,
+            price_per_hour=price
         )
         db.session.add(mapping)
 
@@ -57,7 +60,8 @@ def get_grounds():
             if sport:
                 sports.append({
                     "id": sport.id,
-                    "name": sport.name
+                    "name": sport.name,
+                    "price_per_hour": m.price_per_hour   # ✅ ADD THIS
                 })
 
         result.append({

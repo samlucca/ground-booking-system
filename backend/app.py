@@ -1,6 +1,6 @@
 from flask import Flask
 from config import Config
-from extension import db   # ✅ import from extensions
+from extensions import db   # ✅ import from extensions
 
 def create_app():
     app = Flask(__name__)

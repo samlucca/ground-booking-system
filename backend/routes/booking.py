@@ -1,6 +1,6 @@
 from flask import Blueprint, request, jsonify
 from app import db
-from models import Booking, Ground, Sport
+from models import Booking, Ground, Sport, GroundSport
 from datetime import datetime, time, timedelta, date
 
 booking_bp = Blueprint('booking', __name__)
@@ -20,18 +20,19 @@ def create_booking():
     if not all([user_name, ground_id, sport_id, booking_date, start_time, end_time]):
         return jsonify({"error": "All fields are required"}), 400
 
-    # Convert to datetime objects
+    # ✅ Convert to datetime
     booking_date = datetime.strptime(booking_date, "%Y-%m-%d").date()
     start_time = datetime.strptime(start_time, "%H:%M").time()
     end_time = datetime.strptime(end_time, "%H:%M").time()
 
+    # ✅ Validations
     if start_time >= end_time:
         return jsonify({"error": "Invalid time range"}), 400
 
     if booking_date < date.today():
         return jsonify({"error": "Cannot book past dates"}), 400
 
-    # 🚨 Check for overlapping bookings
+    # 🚨 Check overlapping bookings
     existing = Booking.query.filter(
         Booking.ground_id == ground_id,
         Booking.booking_date == booking_date,
@@ -42,6 +43,21 @@ def create_booking():
     if existing:
         return jsonify({"error": "Slot already booked"}), 400
 
+    # ✅ Check if sport available on ground + get price
+    mapping = GroundSport.query.filter_by(
+        ground_id=ground_id,
+        sport_id=sport_id
+    ).first()
+
+    if not mapping:
+        return jsonify({"error": "Sport not available on this ground"}), 400
+
+    # ✅ Calculate cost
+    duration = datetime.combine(booking_date, end_time) - datetime.combine(booking_date, start_time)
+    hours = duration.total_seconds() / 3600
+    total_cost = hours * mapping.price_per_hour
+
+    # ✅ Create booking
     booking = Booking(
         user_name=user_name,
         ground_id=ground_id,
@@ -54,7 +70,7 @@ def create_booking():
     db.session.add(booking)
     db.session.commit()
 
-
+    # ✅ Response with pricing
     return jsonify({
         "message": "Booking successful",
         "booking": {
@@ -64,7 +80,9 @@ def create_booking():
             "sport_name": booking.sport.name,
             "date": str(booking.booking_date),
             "start": str(booking.start_time),
-            "end": str(booking.end_time)
+            "end": str(booking.end_time),
+            "price_per_hour": mapping.price_per_hour,
+            "total_cost": total_cost
         }
     }), 201
 
@@ -79,54 +97,52 @@ def get_bookings():
         result.append({
             "id": b.id,
             "user_name": b.user_name,
-            "ground_id": b.ground_id,
-            "sport_id": b.sport_id,
+            "ground_name": b.ground.name,
+            "sport_name": b.sport.name,
             "date": str(b.booking_date),
-            "start_time": str(b.start_time),
-            "end_time": str(b.end_time)
+            "start": str(b.start_time),
+            "end": str(b.end_time)
         })
 
     return jsonify(result), 200
 
 from datetime import datetime, time, timedelta
 
+# ➤ Check Availability
 @booking_bp.route('/availability', methods=['GET'])
 def check_availability():
     ground_id = request.args.get('ground_id')
-    date = request.args.get('date')
+    date_param = request.args.get('date')
 
-    if not ground_id or not date:
+    if not ground_id or not date_param:
         return jsonify({"error": "ground_id and date required"}), 400
 
-    date = datetime.strptime(date, "%Y-%m-%d").date()
+    date_obj = datetime.strptime(date_param, "%Y-%m-%d").date()
 
     bookings = Booking.query.filter_by(
         ground_id=ground_id,
-        booking_date=date
+        booking_date=date_obj
     ).all()
 
     # ✅ Booked slots
-    booked = []
-    for b in bookings:
-        booked.append((b.start_time, b.end_time))
+    booked = [(b.start_time, b.end_time) for b in bookings]
 
-    # ✅ Generate full day slots (e.g., 6AM to 10PM)
+    # ✅ Generate available slots
     start_day = time(6, 0)
     end_day = time(22, 0)
 
-    current = datetime.combine(date, start_day)
-    end = datetime.combine(date, end_day)
+    current = datetime.combine(date_obj, start_day)
+    end = datetime.combine(date_obj, end_day)
 
     available = []
 
     while current < end:
         next_slot = current + timedelta(hours=1)
 
-        overlap = False
-        for b_start, b_end in booked:
-            if (current.time() < b_end and next_slot.time() > b_start):
-                overlap = True
-                break
+        overlap = any(
+            current.time() < b_end and next_slot.time() > b_start
+            for b_start, b_end in booked
+        )
 
         if not overlap:
             available.append({
@@ -145,6 +161,7 @@ def check_availability():
     })
 
 
+# ➤ Get User Bookings
 @booking_bp.route('/my-bookings/<user_name>', methods=['GET'])
 def get_user_bookings(user_name):
     bookings = Booking.query.filter_by(user_name=user_name).all()
@@ -152,18 +169,17 @@ def get_user_bookings(user_name):
     result = []
     for b in bookings:
         result.append({
-    "ground_name": b.ground.name,
-    "sport_name": b.sport.name,
-    "date": str(b.booking_date),
-    "start": str(b.start_time),
-    "end": str(b.end_time)
-})
+            "ground_name": b.ground.name,
+            "sport_name": b.sport.name,
+            "date": str(b.booking_date),
+            "start": str(b.start_time),
+            "end": str(b.end_time)
+        })
 
     return jsonify(result)
 
 
-
-
+# ➤ Cancel Booking
 @booking_bp.route('/cancel/<booking_id>', methods=['DELETE'])
 def cancel_booking(booking_id):
     booking = Booking.query.get(booking_id)
