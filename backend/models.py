@@ -41,7 +41,7 @@ class Booking(db.Model):
     __tablename__ = 'bookings'
 
     id = db.Column(db.String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    user_name = db.Column(db.String(100), nullable=False)
+    user_id = db.Column(db.String(100), nullable=False)
 
     ground_id = db.Column(db.String, db.ForeignKey('grounds.id'), nullable=False)
     sport_id = db.Column(db.String, db.ForeignKey('sports.id'), nullable=False)

@@ -55,13 +55,17 @@ def create_booking():
         return jsonify({"error": "Sport not available on this ground"}), 400
 
     # ✅ Calculate cost
-    duration = datetime.combine(booking_date, end_time) - datetime.combine(booking_date, start_time)
-    hours = duration.total_seconds() / 3600
-    total_cost = hours * mapping.price_per_hour
+    duration = (datetime.combine(date.today(), end_time) - datetime.combine(date.today(), start_time)).seconds / 3600
 
+    price = GroundSport.query.filter_by(
+        ground_id=ground_id,
+        sport_id=sport_id
+    ).first().price_per_hour
+
+    total_cost = duration * price
     # ✅ Create booking
     booking = Booking(
-        user_name=user_id,
+        user_id=user_id,
         ground_id=ground_id,
         sport_id=sport_id,
         booking_date=booking_date,
@@ -77,7 +81,7 @@ def create_booking():
         "message": "Booking successful",
         "booking": {
             "id": booking.id,
-            "user_name": booking.user_name,
+            "User_id": booking.user_id,
             "ground_name": booking.ground.name,
             "sport_name": booking.sport.name,
             "date": str(booking.booking_date),
@@ -98,7 +102,7 @@ def get_bookings():
     for b in bookings:
         result.append({
             "id": b.id,
-            "user_name": b.user_name,
+            "user_id": b.user_id,
             "ground_name": b.ground.name,
             "sport_name": b.sport.name,
             "date": str(b.booking_date),
@@ -164,9 +168,9 @@ def check_availability():
 
 
 # ➤ Get User Bookings
-@booking_bp.route('/my-bookings/<user_name>', methods=['GET'])
-def get_user_bookings(user_name):
-    bookings = Booking.query.filter_by(user_name=user_name).all()
+@booking_bp.route('/my-bookings/<user_id>', methods=['GET'])
+def get_user_bookings(user_id):
+    bookings = Booking.query.filter_by(User_id=user_id).all()
 
     result = []
     for b in bookings:

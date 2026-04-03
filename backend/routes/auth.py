@@ -3,6 +3,7 @@ from extensions import db
 from models import User
 from flask_jwt_extended import create_access_token
 import datetime
+from werkzeug.security import generate_password_hash, check_password_hash
 
 auth_bp = Blueprint('auth', __name__)
 
@@ -21,7 +22,9 @@ def register():
     if existing:
         return jsonify({"error": "User already exists"}), 400
 
-    user = User(username=username, password=password)
+    hashed_password = generate_password_hash(password)
+
+    user = User(username=username, password=hashed_password)
     db.session.add(user)
     db.session.commit()
 
@@ -38,7 +41,7 @@ def login():
 
     user = User.query.filter_by(username=username).first()
 
-    if not user or user.password != password:
+    if not user or not check_password_hash(user.password, password):
         return jsonify({"error": "Invalid credentials"}), 401
 
     token = create_access_token(identity=user.id, expires_delta=datetime.timedelta(days=1))
