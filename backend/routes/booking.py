@@ -2,22 +2,24 @@ from flask import Blueprint, request, jsonify
 from app import db
 from models import Booking, Ground, Sport, GroundSport
 from datetime import datetime, time, timedelta, date
+from flask_jwt_extended import jwt_required, get_jwt_identity
 
 booking_bp = Blueprint('booking', __name__)
 
 # ➤ Create Booking
 @booking_bp.route('/book', methods=['POST'])
+@jwt_required()
 def create_booking():
     data = request.get_json()
+    user_id = get_jwt_identity() 
 
-    user_name = data.get('user_name')
     ground_id = data.get('ground_id')
     sport_id = data.get('sport_id')
     booking_date = data.get('booking_date')  # YYYY-MM-DD
     start_time = data.get('start_time')      # HH:MM
     end_time = data.get('end_time')
 
-    if not all([user_name, ground_id, sport_id, booking_date, start_time, end_time]):
+    if not all([ground_id, sport_id, booking_date, start_time, end_time]):
         return jsonify({"error": "All fields are required"}), 400
 
     # ✅ Convert to datetime
@@ -59,7 +61,7 @@ def create_booking():
 
     # ✅ Create booking
     booking = Booking(
-        user_name=user_name,
+        user_name=user_id,
         ground_id=ground_id,
         sport_id=sport_id,
         booking_date=booking_date,
