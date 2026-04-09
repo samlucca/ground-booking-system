@@ -1,12 +1,27 @@
 from flask import Blueprint, request, jsonify
-from app import db
-from models import Ground, Sport, GroundSport
+from extensions import db
+from models import Ground, Sport, GroundSport, User
+from flask_jwt_extended import jwt_required, get_jwt_identity
 
 ground_bp = Blueprint('ground', __name__)
 
-# ➤ Create Ground (MULTIPLE ALLOWED)
+
+# ➤ Helper: Check Admin
+def is_admin(user_id):
+    user = User.query.get(user_id)
+    return user and user.role == "admin"
+
+
+# ➤ Create Ground (ADMIN ONLY)
 @ground_bp.route('/ground', methods=['POST'])
+@jwt_required()
 def create_ground():
+    user_id = get_jwt_identity()
+
+    # 🔐 Restrict access
+    if not is_admin(user_id):
+        return jsonify({"error": "Admin access required"}), 403
+
     data = request.get_json()
 
     name = data.get('name')
@@ -20,7 +35,7 @@ def create_ground():
     db.session.add(ground)
     db.session.commit()
 
-    # ✅ FIXED LOOP (VERY IMPORTANT)
+    # ✅ Add sports + pricing
     for item in sports_data:
         sport_id = item.get('sport_id')
         price = item.get('price')
@@ -44,7 +59,7 @@ def create_ground():
     }), 201
 
 
-# ➤ Get ALL Grounds
+# ➤ Get ALL Grounds (PUBLIC)
 @ground_bp.route('/grounds', methods=['GET'])
 def get_grounds():
     grounds = Ground.query.all()
@@ -61,7 +76,7 @@ def get_grounds():
                 sports.append({
                     "id": sport.id,
                     "name": sport.name,
-                    "price_per_hour": m.price_per_hour   # ✅ ADD THIS
+                    "price_per_hour": m.price_per_hour
                 })
 
         result.append({
@@ -74,7 +89,7 @@ def get_grounds():
     return jsonify(result), 200
 
 
-# ➤ Get Single Ground
+# ➤ Get Single Ground (PUBLIC)
 @ground_bp.route('/ground/<ground_id>', methods=['GET'])
 def get_single_ground(ground_id):
     ground = Ground.query.get(ground_id)
@@ -90,7 +105,8 @@ def get_single_ground(ground_id):
         if sport:
             sports.append({
                 "id": sport.id,
-                "name": sport.name
+                "name": sport.name,
+                "price_per_hour": m.price_per_hour
             })
 
     return jsonify({

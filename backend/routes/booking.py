@@ -1,40 +1,41 @@
 from flask import Blueprint, request, jsonify
-from app import db
-from models import Booking, Ground, Sport, GroundSport
+from extensions import db
+from models import Booking, GroundSport
 from datetime import datetime, time, timedelta, date
-from flask_jwt_extended import jwt_required, get_jwt_identity
+from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
 
 booking_bp = Blueprint('booking', __name__)
+
 
 # ➤ Create Booking
 @booking_bp.route('/book', methods=['POST'])
 @jwt_required()
 def create_booking():
     data = request.get_json()
-    user_id = get_jwt_identity() 
+    user_id = get_jwt_identity()
 
     ground_id = data.get('ground_id')
     sport_id = data.get('sport_id')
-    booking_date = data.get('booking_date')  # YYYY-MM-DD
-    start_time = data.get('start_time')      # HH:MM
+    booking_date = data.get('booking_date')
+    start_time = data.get('start_time')
     end_time = data.get('end_time')
 
     if not all([ground_id, sport_id, booking_date, start_time, end_time]):
         return jsonify({"error": "All fields are required"}), 400
 
-    # ✅ Convert to datetime
+    # Convert
     booking_date = datetime.strptime(booking_date, "%Y-%m-%d").date()
     start_time = datetime.strptime(start_time, "%H:%M").time()
     end_time = datetime.strptime(end_time, "%H:%M").time()
 
-    # ✅ Validations
+    # Validations
     if start_time >= end_time:
         return jsonify({"error": "Invalid time range"}), 400
 
     if booking_date < date.today():
         return jsonify({"error": "Cannot book past dates"}), 400
 
-    # 🚨 Check overlapping bookings
+    # Overlap check
     existing = Booking.query.filter(
         Booking.ground_id == ground_id,
         Booking.booking_date == booking_date,
@@ -45,7 +46,7 @@ def create_booking():
     if existing:
         return jsonify({"error": "Slot already booked"}), 400
 
-    # ✅ Check if sport available on ground + get price
+    # Mapping check
     mapping = GroundSport.query.filter_by(
         ground_id=ground_id,
         sport_id=sport_id
@@ -54,34 +55,32 @@ def create_booking():
     if not mapping:
         return jsonify({"error": "Sport not available on this ground"}), 400
 
-    # ✅ Calculate cost
-    duration = (datetime.combine(date.today(), end_time) - datetime.combine(date.today(), start_time)).seconds / 3600
+    # Cost calculation
+    duration = (
+        datetime.combine(date.today(), end_time) -
+        datetime.combine(date.today(), start_time)
+    ).seconds / 3600
 
-    price = GroundSport.query.filter_by(
-        ground_id=ground_id,
-        sport_id=sport_id
-    ).first().price_per_hour
+    total_cost = duration * mapping.price_per_hour
 
-    total_cost = duration * price
-    # ✅ Create booking
     booking = Booking(
         user_id=user_id,
         ground_id=ground_id,
         sport_id=sport_id,
         booking_date=booking_date,
         start_time=start_time,
-        end_time=end_time
+        end_time=end_time,
+        total_cost=total_cost
     )
 
     db.session.add(booking)
     db.session.commit()
 
-    # ✅ Response with pricing
     return jsonify({
         "message": "Booking successful",
         "booking": {
             "id": booking.id,
-            "User_id": booking.user_id,
+            "user_id": booking.user_id,
             "ground_name": booking.ground.name,
             "sport_name": booking.sport.name,
             "date": str(booking.booking_date),
@@ -93,10 +92,30 @@ def create_booking():
     }), 201
 
 
-# ➤ Get All Bookings
+# ➤ Get All Bookings (ADMIN ONLY + FILTERS)
 @booking_bp.route('/bookings', methods=['GET'])
+@jwt_required()
 def get_bookings():
-    bookings = Booking.query.all()
+    claims = get_jwt()
+
+    if claims.get("role") != "admin":
+        return jsonify({"error": "Admin access required"}), 403
+
+    query = Booking.query
+
+    # ✅ Filters
+    date_param = request.args.get('date')
+    ground_id = request.args.get('ground_id')
+
+    if date_param:
+        query = query.filter_by(
+            booking_date=datetime.strptime(date_param, "%Y-%m-%d").date()
+        )
+
+    if ground_id:
+        query = query.filter_by(ground_id=ground_id)
+
+    bookings = query.all()
 
     result = []
     for b in bookings:
@@ -107,12 +126,12 @@ def get_bookings():
             "sport_name": b.sport.name,
             "date": str(b.booking_date),
             "start": str(b.start_time),
-            "end": str(b.end_time)
+            "end": str(b.end_time),
+            "total_cost": b.total_cost
         })
 
     return jsonify(result), 200
 
-from datetime import datetime, time, timedelta
 
 # ➤ Check Availability
 @booking_bp.route('/availability', methods=['GET'])
@@ -130,10 +149,8 @@ def check_availability():
         booking_date=date_obj
     ).all()
 
-    # ✅ Booked slots
     booked = [(b.start_time, b.end_time) for b in bookings]
 
-    # ✅ Generate available slots
     start_day = time(6, 0)
     end_day = time(22, 0)
 
@@ -167,10 +184,13 @@ def check_availability():
     })
 
 
-# ➤ Get User Bookings
-@booking_bp.route('/my-bookings/<user_id>', methods=['GET'])
-def get_user_bookings(user_id):
-    bookings = Booking.query.filter_by(User_id=user_id).all()
+# ➤ Get My Bookings (SECURE)
+@booking_bp.route('/my-bookings', methods=['GET'])
+@jwt_required()
+def get_my_bookings():
+    user_id = get_jwt_identity()
+
+    bookings = Booking.query.filter_by(user_id=user_id).all()
 
     result = []
     for b in bookings:
@@ -179,19 +199,27 @@ def get_user_bookings(user_id):
             "sport_name": b.sport.name,
             "date": str(b.booking_date),
             "start": str(b.start_time),
-            "end": str(b.end_time)
+            "end": str(b.end_time),
+            "total_cost": b.total_cost
         })
 
     return jsonify(result)
 
 
-# ➤ Cancel Booking
+# ➤ Cancel Booking (OWNER OR ADMIN)
 @booking_bp.route('/cancel/<booking_id>', methods=['DELETE'])
+@jwt_required()
 def cancel_booking(booking_id):
+    user_id = get_jwt_identity()
+    claims = get_jwt()
+
     booking = Booking.query.get(booking_id)
 
     if not booking:
         return jsonify({"error": "Booking not found"}), 404
+
+    if booking.user_id != user_id and claims.get("role") != "admin":
+        return jsonify({"error": "Not authorized"}), 403
 
     db.session.delete(booking)
     db.session.commit()

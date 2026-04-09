@@ -1,20 +1,34 @@
 from flask import Blueprint, request, jsonify
-from app import db
-from models import Sport
+from extensions import db
+from models import Sport, User
+from flask_jwt_extended import jwt_required, get_jwt_identity
 
 sports_bp = Blueprint('sports', __name__)
 
-# ➤ Add Sport
-@sports_bp.route('/sports', methods=['POST'])
-def add_sport():
-    data = request.get_json()
 
+# ➤ Helper: Check Admin Role
+def is_admin(user_id):
+    user = User.query.get(user_id)
+    return user and user.role == "admin"
+
+
+# ➤ Add Sport (ADMIN ONLY)
+@sports_bp.route('/sports', methods=['POST'])
+@jwt_required()
+def add_sport():
+    user_id = get_jwt_identity()
+
+    # 🔐 Role check
+    if not is_admin(user_id):
+        return jsonify({"error": "Admin access required"}), 403
+
+    data = request.get_json()
     name = data.get('name')
 
     if not name:
         return jsonify({"error": "Sport name is required"}), 400
 
-    # Check if already exists
+    # ✅ Prevent duplicate sports
     existing = Sport.query.filter_by(name=name).first()
     if existing:
         return jsonify({"error": "Sport already exists"}), 400
@@ -25,20 +39,24 @@ def add_sport():
 
     return jsonify({
         "message": "Sport added successfully",
-        "sport": {"id": sport.id, "name": sport.name}
+        "sport": {
+            "id": sport.id,
+            "name": sport.name
+        }
     }), 201
 
 
-# ➤ Get All Sports
+# ➤ Get All Sports (PUBLIC)
 @sports_bp.route('/sports', methods=['GET'])
 def get_sports():
     sports = Sport.query.all()
 
-    result = []
-    for sport in sports:
-        result.append({
+    result = [
+        {
             "id": sport.id,
             "name": sport.name
-        })
+        }
+        for sport in sports
+    ]
 
     return jsonify(result), 200
